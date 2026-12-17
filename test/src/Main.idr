@@ -5,6 +5,7 @@ import LSMRRBVector.DeterministicOrdering
 import LSMRRBVector.GenerationMonotonic
 import LSMRRBVector.HeavyAppendLoad
 import LSMRRBVector.NoReadersReclaimsEverything
+import LSMRRBVector.HistoryMain
 import LSMRRBVector.NWritersMReaders
 import LSMRRBVector.SortThenReplayDeterministic
 import LSMRRBVector.ReaderAtGeneration3
@@ -32,4 +33,5 @@ main = do
   () <- test_ReadSnapshotStable
   () <- test_HeavyAppendLoad
   () <- test_SortThenReplayDeterministic
-  test_NWritersMReaders
+  () <- test_NWritersMReaders
+  main

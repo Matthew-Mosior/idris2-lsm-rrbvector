@@ -15,5 +15,14 @@ depends   = base
 modules   = Data.LSMRRBVector
           , Data.LSMRRBVector.Internal
           , Data.LSMRRBVector.Types
+          , Data.LSMRRBVector.Publication
+          , Data.LSMRRBVector.History
+          , Data.LSMRRBVector.History.Types
+          , Data.LSMRRBVector.History.Identity
+          , Data.LSMRRBVector.History.Replay
+          , Data.LSMRRBVector.History.Query
+          , Data.LSMRRBVector.History.Queue
+          , Data.LSMRRBVector.History.Internal
+          , Data.LSMRRBVector.History.Service
           , Data.RRBVector
           , Data.RRBVector.Internal
