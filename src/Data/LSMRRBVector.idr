@@ -7,7 +7,6 @@ import public Data.RRBVector
 
 import Control.Monad.Elin
 import Control.Monad.MCancel
-import Control.Monad.ST
 import Data.Array
 import Data.Array.Core
 import Data.Array.Index
