@@ -1,4 +1,4 @@
-||| Independently driven history publication and bounded maintenance steps.
+||| Independently driven history publication and bounded maintenance steps
 module Data.LSMRRBVector.History.Service
 
 import public Data.LSMRRBVector.History.Internal
@@ -20,10 +20,12 @@ import System.Posix.Timer.Prim
 %default total
 
 ||| Process at most the configured number of contiguous publications.
-||| Pending work survives interruption before history CAS; acknowledgement
+||| Pending work survives interruption before history CAS, acknowledgement
 ||| is recoverable after CAS. Replay failures are reported to the caller.
+|||
 export
-rebuildHistoryOnce : LSMRRBVectorWithHistory World a -> IO (Either HistoryQueryError HistoryStep)
+rebuildHistoryOnce :  LSMRRBVectorWithHistory World a
+                   -> IO (Either HistoryQueryError HistoryStep)
 rebuildHistoryOnce v = do
   acknowledgeHistory v
   base <- readHistoryState v
@@ -39,8 +41,12 @@ rebuildHistoryOnce v = do
 
 ||| Advance history toward a fixed committed target using bounded attempts.
 ||| False indicates that more maintenance is required, not missing history.
+|||
 export
-flushHistoryThrough : Nat -> PublicationVersion -> LSMRRBVectorWithHistory World a -> IO (Either HistoryQueryError Bool)
+flushHistoryThrough :  Nat
+                    -> PublicationVersion
+                    -> LSMRRBVectorWithHistory World a
+                    -> IO (Either HistoryQueryError Bool)
 flushHistoryThrough Z target v = do
   h <- readHistoryState v
   pure (Right (h.publicationversion >= target))
@@ -54,26 +60,32 @@ flushHistoryThrough (S fuel) target v = do
 
 ||| Execute a core rebuild with a fresh clock sample. Clock failures are
 ||| returned through Elin before input ownership changes.
+|||
 export
-rebuildOnce : Ord (Entry a) => LSMRRBVectorWithHistory World a -> Elin World [Errno] RebuildResult
+rebuildOnce :  Ord (Entry a)
+            => LSMRRBVectorWithHistory World a
+            -> Elin World [Errno] RebuildResult
 rebuildOnce v = do
   t <- sampleTime
   runIO (ioToF1 (rebuildOnceAt v t))
 
 ||| Execute a bounded history maintenance step from an async worker.
-||| The caller controls scheduling; no edge-triggered flag is required.
+||| The caller controls scheduling, no edge-triggered flag is required.
+|||
 export
-historyWorkerStep : LSMRRBVectorWithHistory World a -> Async e [Errno] (Either HistoryQueryError HistoryStep)
+historyWorkerStep :  LSMRRBVectorWithHistory World a
+                  -> Async e [Errno] (Either HistoryQueryError HistoryStep)
 historyWorkerStep v = liftIO (rebuildHistoryOnce v)
 
 ||| Continuously drive history until the caller's continuation returns
 ||| False or replay fails. The continuation should wait/yield before
 ||| returning True, including when the last step found no work.
 ||| No notification can be lost because each iteration reads the outbox.
+|||
 export covering
-runHistoryWorker : LSMRRBVectorWithHistory World a ->
-                   (HistoryStep -> Async e [Errno] Bool) ->
-                   Async e [Errno] (Either HistoryQueryError ())
+runHistoryWorker :  LSMRRBVectorWithHistory World a
+                 -> (HistoryStep -> Async e [Errno] Bool)
+                 -> Async e [Errno] (Either HistoryQueryError ())
 runHistoryWorker v pause = do
   r <- historyWorkerStep v
   case r of
@@ -83,12 +95,14 @@ runHistoryWorker v pause = do
       if again then runHistoryWorker v pause else pure (Right ())
 
 ||| Drive core publications independently using a caller-supplied policy.
-||| The policy may wait or stop; it receives the preceding result and
+||| The policy may wait or stop, it receives the preceding result and
 ||| supplies the next clock sample. Frozen input survives cancellation.
+|||
 export covering
-runCoreWorker : Ord (Entry a) => LSMRRBVectorWithHistory World a ->
-                (RebuildResult -> Async e [Errno] (Maybe PublicationTimestamp)) ->
-                Async e [Errno] ()
+runCoreWorker :  Ord (Entry a)
+              => LSMRRBVectorWithHistory World a
+              -> (RebuildResult -> Async e [Errno] (Maybe PublicationTimestamp))
+              -> Async e [Errno] ()
 runCoreWorker v next = loop NoBufferedWork
   where
     ||| Attempt one publication after obtaining the next policy decision.
@@ -112,6 +126,7 @@ runCoreWorker v next = loop NoBufferedWork
 |||
 ||| Clock failures and publication base mismatches are propagated to the
 ||| enclosing managed execution scope.
+|||
 covering
 managedCore :  Ord (Entry a)
             => Nat
@@ -138,11 +153,12 @@ managedCore limit ticks v = do
       sleep 1.ms
       managedCore limit (S ticks) v
 
-||| Drive the history worker independently; propagate replay errors to the
+||| Drive the history worker independently, propagate replay errors to the
 ||| enclosing managed scope rather than silently dropping historical input.
+|||
 covering
-managedHistory : LSMRRBVectorWithHistory World a ->
-                 Async Poll [Errno] (Either ManagedHistoryError ())
+managedHistory :  LSMRRBVectorWithHistory World a
+               -> Async Poll [Errno] (Either ManagedHistoryError ())
 managedHistory v = do
   r <- historyWorkerStep v
   case r of
@@ -159,11 +175,11 @@ managedHistory v = do
 ||| historical publication watermark covers the latest live snapshot.
 |||
 ||| Detached writers must not continue using the vector during this drain.
+|||
 export covering
 flushAll :  Ord (Entry a)
          => LSMRRBVectorWithHistory World a
-         -> Async Poll [Errno]
-                  (Either ManagedHistoryError PublicationVersion)
+         -> Async Poll [Errno] (Either ManagedHistoryError PublicationVersion)
 flushAll v = do
   h <- historyWorkerStep v
   case h of
@@ -194,9 +210,13 @@ flushAll v = do
 
 ||| Start workers under cancellation masking, then guarantee that every
 ||| owned fiber is canceled and joined even if the enclosing scope aborts.
+|||
 covering
-managedScope : Ord (Entry a) => Nat -> LSMRRBVectorWithHistory World a ->
-               Async Poll [Errno] () -> Async Poll [Errno] (Either ManagedHistoryError ())
+managedScope :  Ord (Entry a)
+             => Nat
+             -> LSMRRBVectorWithHistory World a
+             -> Async Poll [Errno] ()
+             -> Async Poll [Errno] (Either ManagedHistoryError ())
 managedScope ticks v work = uncancelable $ \poll => do
   core <- start (managedCore ticks 0 v)
   history <- start (managedHistory v)
@@ -210,11 +230,14 @@ managedScope ticks v work = uncancelable $ \poll => do
 
 ||| Run a finite user workload beside both managed workers. Completion
 ||| cancels and joins the other workers before a normal final drain.
-||| Errors are returned explicitly; cancellation does not promise a drain.
+||| Errors are returned explicitly, cancellation does not promise a drain.
+|||
 export covering
-runManaged : Ord (Entry a) => Nat -> LSMRRBVectorWithHistory World a ->
-             Async Poll [Errno] () ->
-             Async Poll [Errno] (Either ManagedHistoryError PublicationVersion)
+runManaged :  Ord (Entry a)
+           => Nat
+           -> LSMRRBVectorWithHistory World a
+           -> Async Poll [Errno] ()
+           -> Async Poll [Errno] (Either ManagedHistoryError PublicationVersion)
 runManaged ticks v work = do
   result <- managedScope ticks v work
   case result of

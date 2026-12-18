@@ -1,4 +1,4 @@
-||| Pure historical replay of contiguous committed snapshot batches.
+||| Pure historical replay of contiguous committed snapshot batches
 module Data.LSMRRBVector.History.Replay
 
 import public Data.LSMRRBVector.History.Identity
@@ -14,6 +14,7 @@ import Data.Maybe
 %default total
 
 ||| Empty canonical history, including the generation-zero event range.
+|||
 export
 emptyPublicationHistory : PublicationHistory a
 emptyPublicationHistory =
@@ -23,60 +24,90 @@ emptyPublicationHistory =
     (insert 0 (MkHistoryCheckpoint 0 0 Empty) Data.SortedMap.empty)
 
 ||| Historical state for an initially empty core vector.
+|||
 export
 initialHistoryState : HistoryState a
 initialHistoryState =
   MkHistoryState 0 0 emptyIdentitySnapshot emptyPublicationHistory Empty 0 1024
 
-||| Intermediate state for a single batch; tracks only affected identities.
+||| Intermediate state for a single batch, tracks only affected identities.
+|||
 record ReplayState a where
   constructor MkReplayState
   ||| Evolving positional identity projection.
+  |||
   shadow : IdentitySnapshotState
   ||| Evolving event stream and indexes.
+  |||
   history : PublicationHistory a
   ||| Created or updated identities in this batch.
+  |||
   touched : SortedMap ElementId Nat
-  ||| True for sparse position tracking; false for final dense traversal.
+  ||| True for sparse position tracking, false for final dense traversal.
+  |||
   trackpositions : Bool
   ||| Removed identities that existed before this batch.
+  |||
   removed : SortedMap ElementId ()
 
 ||| Append to a persistent per-identity secondary index.
-appendIndex : ElementId -> b -> SortedMap ElementId (RRBVector b) ->
-              SortedMap ElementId (RRBVector b)
+|||
+appendIndex :  ElementId
+            -> b
+            -> SortedMap ElementId (RRBVector b)
+            -> SortedMap ElementId (RRBVector b)
 appendIndex eid x m =
   let old = fromMaybe Empty (Data.SortedMap.lookup eid m)
    in insert eid (old |> x) m
 
 ||| Record origin metadata only for a newly allocated identity.
-recordOrigin : ElementId -> Entry a -> PublicationHistory a -> PublicationHistory a
+|||
+recordOrigin :  ElementId
+             -> Entry a
+             -> PublicationHistory a
+             -> PublicationHistory a
 recordOrigin eid e h =
   { elementmetadata $= insert eid (MkElementMetadata eid e.timestamp e.threadid e.sequence) } h
 
 ||| Record an effective event at its original ordinal.
-recordEvent : PublishedBatch a -> Nat -> Entry a -> ResolvedOperation a ->
-              PublicationHistory a -> PublicationHistory a
+|||
+recordEvent :  PublishedBatch a
+            -> Nat
+            -> Entry a
+            -> ResolvedOperation a
+            -> PublicationHistory a
+            -> PublicationHistory a
 recordEvent b n e op h =
   { events $= (\v => v |> MkHistoryEvent b.generation n b.timestamp
                        e.timestamp e.threadid e.sequence op) } h
 
 ||| Shift only touched positions affected by a structural insertion.
-shiftInserted : Nat -> SortedMap ElementId Nat -> SortedMap ElementId Nat
+|||
+shiftInserted :  Nat
+              -> SortedMap ElementId Nat
+              -> SortedMap ElementId Nat
 shiftInserted i = map (\p => if p >= i then S p else p)
 
 ||| Shift only touched positions affected by a structural deletion.
-shiftDeleted : Nat -> SortedMap ElementId Nat -> SortedMap ElementId Nat
+|||
+shiftDeleted :  Nat
+             -> SortedMap ElementId Nat
+             -> SortedMap ElementId Nat
 shiftDeleted i = map (\p => if p > i then minus p 1 else p)
 
 ||| Adjust stored positions only in the sparse tracking mode.
-shiftTouched : Bool -> (SortedMap ElementId Nat -> SortedMap ElementId Nat) ->
-               SortedMap ElementId Nat -> SortedMap ElementId Nat
+|||
+shiftTouched :  Bool
+             -> (SortedMap ElementId Nat -> SortedMap ElementId Nat)
+             -> SortedMap ElementId Nat
+             -> SortedMap ElementId Nat
 shiftTouched True f m = f m
 shiftTouched False _ m = m
 
 ||| Count mutations capable of shifting existing logical positions.
-structuralCount : List (Entry a) -> Nat
+|||
+structuralCount :  List (Entry a)
+                -> Nat
 structuralCount = foldl (\n, e => case e.operation of
   Prepend _ => S n
   Insert _ _ => S n
@@ -85,14 +116,23 @@ structuralCount = foldl (\n, e => case e.operation of
 
 ||| Choose sparse tracking when the worst-case touched-position work is
 ||| smaller than a traversal of the live vector plus the input batch.
-preferSparse : List (Entry a) -> Nat -> Bool
+|||
+preferSparse :  List (Entry a)
+             -> Nat
+             -> Bool
 preferSparse entries size =
   let n = length entries
    in n * structuralCount entries <= size + n
 
 ||| Advance one mutation, retaining intermediate events but deferring
 ||| publication and tombstone indexes until the final boundary.
-replayOne : PublishedBatch a -> ElementId -> Nat -> Entry a -> ReplayState a -> ReplayState a
+|||
+replayOne :  PublishedBatch a
+          -> ElementId
+          -> Nat
+          -> Entry a
+          -> ReplayState a
+          -> ReplayState a
 replayOne b firstFresh n e s =
   case resolveOperation e.operation s.shadow of
     Nothing => s
@@ -124,22 +164,34 @@ replayOne b firstFresh n e s =
 
 ||| Replay entries in the supplied canonical order, retaining ordinal gaps
 ||| for ineffective operations.
-replayAll : PublishedBatch a -> ElementId -> Nat -> List (Entry a) ->
-            ReplayState a -> ReplayState a
+|||
+replayAll :  PublishedBatch a
+          -> ElementId
+          -> Nat
+          -> List (Entry a)
+          -> ReplayState a
+          -> ReplayState a
 replayAll b firstFresh n [] s = s
 replayAll b firstFresh n (e :: es) s =
   replayAll b firstFresh (S n) es (replayOne b firstFresh n e s)
 
 ||| Record one final publication position in the secondary index.
-recordPosition : PublishedBatch a -> ElementId -> Nat ->
-                 PublicationHistory a -> PublicationHistory a
+|||
+recordPosition :  PublishedBatch a
+               -> ElementId
+               -> Nat
+               -> PublicationHistory a
+               -> PublicationHistory a
 recordPosition b eid i h =
   { publications $= appendIndex eid
       (MkPublicationMetadata b.generation b.timestamp i) } h
 
 ||| Finalize significant positions without scanning the whole vector for
 ||| sparse batches. Dense batches use a single sequential tree traversal.
-recordPositions : PublishedBatch a -> ReplayState a -> PublicationHistory a
+|||
+recordPositions :  PublishedBatch a
+                -> ReplayState a
+                -> PublicationHistory a
 recordPositions b s =
   if s.trackpositions then
     foldl (\h, (eid, i) => recordPosition b eid i h)
@@ -152,7 +204,11 @@ recordPositions b s =
           (the Nat 0, s.history) s.shadow.identities)
 
 ||| Construct published lifecycle metadata after all intermediate mutations.
-finalize : PublishedBatch a -> Nat -> ReplayState a -> PublicationHistory a
+|||
+finalize :  PublishedBatch a
+         -> Nat
+         -> ReplayState a
+         -> PublicationHistory a
 finalize b start s =
   let h = recordPositions b s
       h' = foldl (\acc, (eid, _) =>
@@ -163,9 +219,11 @@ finalize b start s =
    in { publicationindex $= insert b.generation (start, end) } h'
 
 ||| Reconstruct identity and value together to prevent positional divergence.
+|||
 export
-applyEvent : HistoryEvent a -> RRBVector (ElementId, a) ->
-             Either HistoryQueryError (RRBVector (ElementId, a))
+applyEvent :  HistoryEvent a
+           -> RRBVector (ElementId, a)
+           -> Either HistoryQueryError (RRBVector (ElementId, a))
 applyEvent e tree =
   case e.operation of
     ResolvedPrepend eid x => Right ((eid, x) <| tree)
@@ -186,9 +244,13 @@ applyEvent e tree =
         Nothing => Left (InvalidHistoryEvent e.publicationversion e.ordinal)
 
 ||| Replay the canonical prefix through an exclusive event offset.
+|||
 export
-reconstruct : PublicationVersion -> Nat -> Nat -> RRBVector (HistoryEvent a) ->
-              RRBVector (ElementId, a) -> Either HistoryQueryError (RRBVector (ElementId, a))
+reconstruct :  PublicationVersion
+            -> Nat
+            -> Nat
+            -> RRBVector (HistoryEvent a)
+            -> RRBVector (ElementId, a) -> Either HistoryQueryError (RRBVector (ElementId, a))
 reconstruct g i Z source acc = Right acc
 reconstruct g i (S k) source acc = do
   e <- case Data.RRBVector.lookup i source of
@@ -207,7 +269,9 @@ reconstruct g i (S k) source acc = do
 ||| A checkpoint interval of zero disables checkpoint creation.
 |||
 ||| Existing checkpoints and historical events remain immutable.
-checkpoint : HistoryState a -> HistoryState a
+|||
+checkpoint :  HistoryState a
+           -> HistoryState a
 checkpoint h =
   let end = Data.RRBVector.length h.publicationhistory.events
    in if h.checkpointinterval > 0 &&
@@ -234,8 +298,11 @@ checkpoint h =
 
 ||| Replay one committed successor publication. Physical history generation
 ||| is unchanged until a history service successfully publishes the result.
+|||
 export
-replayHistoryBatch : PublishedBatch a -> HistoryState a -> Either HistoryQueryError (HistoryState a)
+replayHistoryBatch :  PublishedBatch a
+                   -> HistoryState a
+                   -> Either HistoryQueryError (HistoryState a)
 replayHistoryBatch b h =
   if b.basegeneration /= h.publicationversion ||
      b.generation /= S h.publicationversion ||
@@ -265,9 +332,11 @@ replayHistoryBatch b h =
                                  currentvalues := values' } h))
 
 ||| Replay a contiguous list of committed publications without re-sorting.
+|||
 export
-replayHistoryBatches : List (PublishedBatch a) -> HistoryState a ->
-                       Either HistoryQueryError (HistoryState a)
+replayHistoryBatches :  List (PublishedBatch a)
+                     -> HistoryState a
+                     -> Either HistoryQueryError (HistoryState a)
 replayHistoryBatches [] h = Right h
 replayHistoryBatches (b :: bs) h = do
   h' <- replayHistoryBatch b h
