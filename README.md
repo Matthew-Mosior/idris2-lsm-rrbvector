@@ -21,11 +21,21 @@ without adding historical storage to ordinary vectors.
 
 ```mermaid
 flowchart TD
-    R[RRBVector root: size and shift] --> B[Balanced children]
-    R --> U[Relaxed children and cumulative sizes]
-    B --> L1[Leaf array]
-    U --> L2[Leaf array]
-    U --> L3[Leaf array]
+    U["User Operations"] --> API["API"]
+    API --> R["Root"]
+
+    R --> A["NodeA"]
+    R --> B["NodeB"]
+    R --> C["NodeC"]
+
+    A --> L1["Leaf Block<br/>≤16 values"]
+    A --> L2["Leaf Block<br/>≤16 values"]
+
+    B --> L3["Leaf Block<br/>≤16 values"]
+    B --> L4["Leaf Block<br/>≤16 values"]
+
+    C --> L5["Leaf Block<br/>≤16 values"]
+    C --> L6["Leaf Block<br/>≤16 values"]
 ```
 
 Before diving into the over-arching log-structured merge relaxed radix balanced
@@ -33,6 +43,16 @@ vector (`LSMRRBVector`), it's important to understand the underlying data model
 because every complexity claim comes directly from how the tree is organized.
 
 ### RRBVector - Summary
+
+
+```mermaid
+flowchart TD
+    R[RRBVector root: size and shift] --> B[Balanced children]
+    R --> U[Relaxed children and cumulative sizes]
+    B --> L1[Leaf array]
+    U --> L2[Leaf array]
+    U --> L3[Leaf array]
+```
 
 A Relaxed Radix Balanced Vector (`RRBVector`) is a persistent, immutable vector
 data structure that stores elements in a shallow wide tree (typically branching
@@ -885,21 +905,21 @@ names such as `append`, `lookup`, and `length`.
 
 ### History-independent API
 
-#### Creation API
+#### History-independent API - Creation
 
 - `runEmptyWith`
 - `runFastWritesEmpty`
 - `runLowLatencyEmpty`
 - `runEmpty`
 
-#### Reader API
+#### History-independent API - Reader
 
 - `toList`
 - `length`
 - `lookup`
 - `null`
 
-#### Writer API
+#### History-independent API - Writer
 
 - `append`
 - `prepend`
@@ -914,7 +934,7 @@ snapshot is still an ordinary `RRBVector a`. The following tables describe
 the user-facing operations in `Data.LSMRRBVector.History`, including the
 historical query functions re-exported by that module.
 
-#### Creation and configuration API
+#### History-enabled API - Creation
 
 | Function or type | Purpose |
 | --- | --- |
@@ -932,7 +952,7 @@ inside `Async Poll [Errno]`. On success the returned generation is covered
 by both publication streams. Use the same managed configuration for
 construction and execution of an existing handle.
 
-#### Reader API
+#### History-enabled API - Reader
 
 All live readers run in `IO` and do not consult historical state.
 
@@ -948,7 +968,7 @@ Each call captures a snapshot independently. Use
 `readSnapshotWithGeneration` when multiple reads must use the same root
 or when its generation is needed for a subsequent historical query.
 
-#### Writer API
+#### History-enabled API - Writer
 
 | Function | Purpose |
 | --- | --- |
